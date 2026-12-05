@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     s3_access_key: str
     s3_secret_key: str
     s3_bucket_name: str = "conduit-datasets"
+    redis_url: str = "redis://localhost:6379/0"
 
 
 settings = Settings()
