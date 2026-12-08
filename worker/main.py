@@ -2,12 +2,10 @@ import asyncio
 import socket
 import uuid
 from datetime import datetime, timedelta, timezone
-
-from sqlalchemy import select, update
-
+from sqlalchemy import select, update, func, select, update
 from shared.db import AsyncSessionLocal
-from shared.models import Dataset, Task, TaskStatus
-from shared.redis import TASK_STREAM, WORKER_GROUP, ensure_consumer_group, get_redis
+from shared.models import Dataset, Task, TaskStatus, PipelineRun, RunStatus, TaskDependency
+from shared.redis import TASK_STREAM, WORKER_GROUP, ensure_consumer_group, get_redis, enqueue_task
 from shared.storage import download_bytes, upload_bytes
 from worker.jobs import execute_job
 from redis.exceptions import (
@@ -18,6 +16,69 @@ from redis.exceptions import (
 WORKER_ID = f"worker-{socket.gethostname()}-{uuid.uuid4().hex[:6]}"
 LEASE_SECONDS = 30
 
+async def unlock_downstream_and_check_run(db, completed_task: Task) -> list[Task]:
+    """Unlocks child tasks whose parents have all succeeded, and marks the run done if finished."""
+    # 1. Find all immediate child task IDs
+    children_result = await db.execute(
+        select(TaskDependency.task_id).where(
+            TaskDependency.depends_on_task_id == completed_task.id
+        )
+    )
+    child_ids = list(children_result.scalars().all())
+
+    newly_queued: list[Task] = []
+
+    for child_id in child_ids:
+        # 2. Check if this child still has any unfinished parents
+        unfinished_parents_result = await db.execute(
+            select(func.count(Task.id))
+            .join(TaskDependency, TaskDependency.depends_on_task_id == Task.id)
+            .where(
+                TaskDependency.task_id == child_id,
+                Task.status != TaskStatus.SUCCEEDED,
+            )
+        )
+        unfinished_count = unfinished_parents_result.scalar_one()
+
+        if unfinished_count == 0:
+            # 3. Atomically flip PENDING -> QUEUED and pass along the output dataset if none was set
+            unlock_stmt = (
+                update(Task)
+                .where(Task.id == child_id, Task.status == TaskStatus.PENDING)
+                .values(
+                    status=TaskStatus.QUEUED,
+                    input_dataset_id=func.coalesce(
+                        Task.input_dataset_id, completed_task.output_dataset_id
+                    ),
+                )
+                .returning(Task)
+            )
+            unlocked_result = await db.execute(unlock_stmt)
+            unlocked_task = unlocked_result.scalar_one_or_none()
+            if unlocked_task:
+                newly_queued.append(unlocked_task)
+
+    # 4. If no tasks remain unfinished in this run, mark the PipelineRun SUCCEEDED
+    remaining_result = await db.execute(
+        select(func.count(Task.id)).where(
+            Task.run_id == completed_task.run_id,
+            Task.status != TaskStatus.SUCCEEDED,
+        )
+    )
+    if remaining_result.scalar_one() == 0:
+        await db.execute(
+            update(PipelineRun)
+            .where(
+                PipelineRun.id == completed_task.run_id,
+                PipelineRun.status == RunStatus.RUNNING,
+            )
+            .values(
+                status=RunStatus.SUCCEEDED,
+                finished_at=datetime.now(timezone.utc),
+            )
+        )
+
+    return newly_queued
 
 async def process_task(task_id_str: str) -> None:
     try:
@@ -93,16 +154,28 @@ async def process_task(task_id_str: str) -> None:
             db.add(output_ds)
             await db.flush()
 
-            # 5. Mark task SUCCEEDED
+            # 5. Mark task SUCCEEDED and unlock downstream children
             task.output_dataset_id = output_ds_id
             task.status = TaskStatus.SUCCEEDED
             task.finished_at = datetime.now(timezone.utc)
+            await db.flush()
+
+            newly_queued = await unlock_downstream_and_check_run(db, task)
             await db.commit()
 
             print(
                 f"[{WORKER_ID}] Succeeded task {task.node_key} -> {output_key} "
                 f"({len(output_bytes)} bytes)"
             )
+
+            # 6. Enqueue unlocked children AFTER the DB commit
+            for child in newly_queued:
+                await enqueue_task(
+                    task_id=str(child.id),
+                    run_id=str(child.run_id),
+                    org_id=str(child.org_id),
+                )
+                print(f"[{WORKER_ID}] Unlocked & queued downstream task {child.node_key}")
 
         except Exception as e:
             task.status = TaskStatus.FAILED
