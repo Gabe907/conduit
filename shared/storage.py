@@ -39,3 +39,22 @@ def generate_download_url(object_key: str, expires_in: int = 900) -> str:
         Params={"Bucket": settings.s3_bucket_name, "Key": object_key},
         ExpiresIn=expires_in,
     )
+
+def download_bytes(object_key: str) -> bytes:
+    client = get_s3_client()
+    response = client.get_object(Bucket=settings.s3_bucket_name, Key=object_key)
+    return response["Body"].read()
+
+
+def upload_bytes(
+    object_key: str,
+    data: bytes,
+    content_type: str = "application/octet-stream",
+) -> None:
+    client = get_s3_client()
+    client.put_object(
+        Bucket=settings.s3_bucket_name,
+        Key=object_key,
+        Body=data,
+        ContentType=content_type,
+    )
