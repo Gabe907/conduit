@@ -87,8 +87,6 @@ async def process_task(task_id_str: str) -> None:
         print(f"[{WORKER_ID}] Dropping malformed task_id: {task_id_str!r}")
         return
 
-
-    task_id = uuid.UUID(task_id_str)
     now = datetime.now(timezone.utc)
 
     async with AsyncSessionLocal() as db:
@@ -114,30 +112,31 @@ async def process_task(task_id_str: str) -> None:
             print(f"[{WORKER_ID}] Skipping task {task_id} (already claimed or finished)")
             return
 
+        fencing_token = task.fencing_token
         print(
             f"[{WORKER_ID}] Claimed task {task.node_key} ({task.job_type}) "
-            f"[token={task.fencing_token}]"
+            f"[token={fencing_token}]"
         )
 
-        # 2. Download input dataset from MinIO if one is attached
-        input_bytes: bytes | None = None
-        if task.input_dataset_id:
-            ds_result = await db.execute(
-                select(Dataset).where(Dataset.id == task.input_dataset_id)
-            )
-            input_ds = ds_result.scalar_one_or_none()
-            if input_ds:
-                input_bytes = await asyncio.to_thread(
-                    download_bytes, input_ds.object_key
-                )
-
-        # 3. Run the compute job in a worker thread so we don't block the event loop
         try:
+            # 2. Download input dataset from MinIO if one is attached
+            input_bytes: bytes | None = None
+            if task.input_dataset_id:
+                ds_result = await db.execute(
+                    select(Dataset).where(Dataset.id == task.input_dataset_id)
+                )
+                input_ds = ds_result.scalar_one_or_none()
+                if input_ds:
+                    input_bytes = await asyncio.to_thread(
+                        download_bytes, input_ds.object_key
+                    )
+
+            # 3. Run the compute job in a worker thread
             output_bytes, output_filename = await asyncio.to_thread(
                 execute_job, task.job_type, input_bytes, task.params
             )
 
-            # 4. Upload output bytes to MinIO and record the new Dataset row
+            # 4. Upload output bytes to MinIO and stage the Dataset row
             output_ds_id = uuid.uuid4()
             output_key = (
                 f"orgs/{task.org_id}/outputs/{task.run_id}/{task.id}/{output_filename}"
@@ -154,17 +153,37 @@ async def process_task(task_id_str: str) -> None:
             db.add(output_ds)
             await db.flush()
 
-            # 5. Mark task SUCCEEDED and unlock downstream children
-            task.output_dataset_id = output_ds_id
-            task.status = TaskStatus.SUCCEEDED
-            task.finished_at = datetime.now(timezone.utc)
-            await db.flush()
+            # 5. Mark task SUCCEEDED only if we still own the fencing token
+            complete_stmt = (
+                update(Task)
+                .where(
+                    Task.id == task.id,
+                    Task.fencing_token == fencing_token,
+                    Task.status == TaskStatus.RUNNING,
+                )
+                .values(
+                    output_dataset_id=output_ds_id,
+                    status=TaskStatus.SUCCEEDED,
+                    finished_at=datetime.now(timezone.utc),
+                )
+                .returning(Task)
+            )
+            completed_result = await db.execute(complete_stmt)
+            completed_task = completed_result.scalar_one_or_none()
 
-            newly_queued = await unlock_downstream_and_check_run(db, task)
+            if not completed_task:
+                await db.rollback()
+                print(
+                    f"[{WORKER_ID}] Zombie write blocked for {task.node_key} "
+                    f"(stale token={fencing_token})"
+                )
+                return
+
+            newly_queued = await unlock_downstream_and_check_run(db, completed_task)
             await db.commit()
 
             print(
-                f"[{WORKER_ID}] Succeeded task {task.node_key} -> {output_key} "
+                f"[{WORKER_ID}] Succeeded task {completed_task.node_key} -> {output_key} "
                 f"({len(output_bytes)} bytes)"
             )
 
@@ -175,15 +194,27 @@ async def process_task(task_id_str: str) -> None:
                     run_id=str(child.run_id),
                     org_id=str(child.org_id),
                 )
-                print(f"[{WORKER_ID}] Unlocked & queued downstream task {child.node_key}")
+                print(
+                    f"[{WORKER_ID}] Unlocked & queued downstream task {child.node_key}"
+                )
 
         except Exception as e:
-            task.status = TaskStatus.FAILED
-            task.error_message = str(e)
-            task.finished_at = datetime.now(timezone.utc)
+            await db.rollback()
+            await db.execute(
+                update(Task)
+                .where(
+                    Task.id == task.id,
+                    Task.fencing_token == fencing_token,
+                    Task.status == TaskStatus.RUNNING,
+                )
+                .values(
+                    status=TaskStatus.FAILED,
+                    error_message=str(e),
+                    finished_at=datetime.now(timezone.utc),
+                )
+            )
             await db.commit()
             print(f"[{WORKER_ID}] Failed task {task.node_key}: {e}")
-
 
 async def run_worker() -> None:
     await ensure_consumer_group()
