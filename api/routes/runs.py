@@ -257,3 +257,30 @@ async def stream_run_status(
             "Connection": "keep-alive",
         },
     )
+
+@router.get("")
+async def list_runs(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(PipelineRun)
+        .where(PipelineRun.org_id == current_user.org_id)
+        .order_by(PipelineRun.created_at.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    runs = result.scalars().all()
+
+    return [
+        {
+            "run_id": str(r.id),
+            "name": r.name,
+            "status": r.status.value,
+            "created_at": r.created_at,
+            "finished_at": r.finished_at,
+        }
+        for r in runs
+    ]
