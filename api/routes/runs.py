@@ -1,15 +1,18 @@
 import uuid
+import asyncio
+import json
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Request, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.security import get_current_user, require_role
 from shared.dag import DAGValidationError, validate_dag
-from shared.db import get_db
+from shared.db import AsyncSessionLocal, get_db
 from shared.models import (
     PipelineRun,
     RunStatus,
@@ -177,4 +180,80 @@ async def get_run(
             )
             for t in tasks
         ],
+    )
+
+@router.get("/{run_id}/stream")
+async def stream_run_status(
+    run_id: uuid.UUID,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    # Verify the run exists and belongs to the user's org before opening the stream
+    run_result = await db.execute(
+        select(PipelineRun).where(
+            PipelineRun.id == run_id,
+            PipelineRun.org_id == current_user.org_id,
+        )
+    )
+    run = run_result.scalar_one_or_none()
+    if not run:
+        raise HTTPException(status_code=404, detail="Pipeline run not found")
+
+    async def event_generator():
+        last_payload: str | None = None
+
+        while True:
+            if await request.is_disconnected():
+                break
+
+            async with AsyncSessionLocal() as stream_db:
+                res = await stream_db.execute(
+                    select(PipelineRun).where(PipelineRun.id == run_id)
+                )
+                current_run = res.scalar_one_or_none()
+                if not current_run:
+                    break
+
+                tasks_res = await stream_db.execute(
+                    select(Task)
+                    .where(Task.run_id == run_id)
+                    .order_by(Task.created_at)
+                )
+                tasks = tasks_res.scalars().all()
+
+                data = {
+                    "run_id": str(current_run.id),
+                    "name": current_run.name,
+                    "status": current_run.status.value,
+                    "tasks": [
+                        {
+                            "id": str(t.id),
+                            "node_key": t.node_key,
+                            "job_type": t.job_type,
+                            "status": t.status.value,
+                            "attempt": t.attempt,
+                        }
+                        for t in tasks
+                    ],
+                }
+                payload = json.dumps(data)
+
+            # Only push an SSE frame when something actually changed
+            if payload != last_payload:
+                yield f"data: {payload}\n\n"
+                last_payload = payload
+
+            if current_run.status in (RunStatus.SUCCEEDED, RunStatus.FAILED):
+                break
+
+            await asyncio.sleep(1)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+        },
     )
