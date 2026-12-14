@@ -245,7 +245,7 @@ async def stream_run_status(
                 yield f"data: {payload}\n\n"
                 last_payload = payload
 
-            if current_run.status in (RunStatus.SUCCEEDED, RunStatus.FAILED):
+            if current_run.status in (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED):
                 break
 
             await asyncio.sleep(1)
