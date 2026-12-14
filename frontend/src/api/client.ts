@@ -1,0 +1,104 @@
+const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+const TOKEN_KEY = "conduit_access_token";
+
+export function getToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setToken(token: string): void {
+  localStorage.setItem(TOKEN_KEY, token);
+}
+
+export function clearToken(): void {
+  localStorage.removeItem(TOKEN_KEY);
+}
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: string;
+}
+
+export interface User {
+  id: string;
+  email: string;
+  org_id?: string;
+}
+
+export async function apiFetch<T>(
+  path: string,
+  options: RequestInit = {}
+): Promise<T> {
+  const token = getToken();
+  const headers = new Headers(options.headers);
+
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  // Only set JSON content-type if we aren't sending form data
+  if (
+    options.body &&
+    !(options.body instanceof URLSearchParams) &&
+    !(options.body instanceof FormData) &&
+    !headers.has("Content-Type")
+  ) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    ...options,
+    headers,
+  });
+
+  if (!response.ok) {
+    if (response.status === 401) {
+      clearToken();
+    }
+    let message = `Request failed (${response.status})`;
+    try {
+      const errorData = await response.json();
+      if (typeof errorData.detail === "string") {
+        message = errorData.detail;
+      }
+    } catch {
+      // Response body wasn't JSON
+    }
+    throw new Error(message);
+  }
+
+  return response.json() as Promise<T>;
+}
+
+export async function login(email: string, password: string): Promise<TokenResponse> {
+  // FastAPI's OAuth2PasswordRequestForm expects form-encoded data with "username"
+  const formData = new URLSearchParams();
+  formData.append("username", email);
+  formData.append("password", password);
+
+  const data = await apiFetch<TokenResponse>("/auth/login", {
+    method: "POST",
+    body: formData,
+  });
+
+  setToken(data.access_token);
+  return data;
+}
+
+export async function getMe(): Promise<User> {
+  return apiFetch<User>("/auth/me");
+}
+
+export async function register(
+  email: string,
+  password: string,
+  orgName: string
+): Promise<User> {
+  return apiFetch<User>("/auth/register", {
+    method: "POST",
+    body: JSON.stringify({
+      email,
+      password,
+      org_name: orgName,
+    }),
+  });
+}
