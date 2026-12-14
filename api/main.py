@@ -6,7 +6,7 @@ from shared.db import get_db
 
 from api.routes import auth, datasets, runs
 
-app = FastAPI(title="Conduit API", version="0.1.0")
+app = FastAPI(title="Conduit API", description="Distributed DAG execution engine with Redis Streams, PostgreSQL, and MinIO artifact storage.", version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://localhost:3000"],
