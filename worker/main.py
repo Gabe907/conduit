@@ -2,7 +2,7 @@ import asyncio
 import socket
 import uuid
 from datetime import datetime, timedelta, timezone
-from sqlalchemy import select, update, func, select, update
+from sqlalchemy import select, update, func
 from shared.db import AsyncSessionLocal
 from shared.models import Dataset, Task, TaskStatus, PipelineRun, RunStatus, TaskDependency
 from shared.redis import TASK_STREAM, WORKER_GROUP, ensure_consumer_group, get_redis, enqueue_task
@@ -18,6 +18,11 @@ LEASE_SECONDS = 30
 
 async def unlock_downstream_and_check_run(db, completed_task: Task) -> list[Task]:
     """Unlocks child tasks whose parents have all succeeded, and marks the run done if finished."""
+    run_status = await db.scalar(
+        select(PipelineRun.status).where(PipelineRun.id == completed_task.run_id)
+    )
+    if run_status == RunStatus.CANCELLED:
+        return []
     # 1. Find all immediate child task IDs
     children_result = await db.execute(
         select(TaskDependency.task_id).where(
