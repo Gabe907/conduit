@@ -1,13 +1,14 @@
-import uuid
 import asyncio
 import json
+import uuid
 from datetime import datetime, timezone
 from typing import Any
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status, Request, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.security import get_current_user, require_role
@@ -284,3 +285,47 @@ async def list_runs(
         }
         for r in runs
     ]
+
+@router.post("/{run_id}/cancel")
+async def cancel_run(
+    run_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(PipelineRun).where(
+            PipelineRun.id == run_id,
+            PipelineRun.org_id == current_user.org_id,
+        )
+    )
+    run = result.scalar_one_or_none()
+
+    if not run:
+        raise HTTPException(status_code=404, detail="Run not found")
+
+    if run.status in (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot cancel a run that is already {run.status.value}",
+        )
+
+    now = datetime.now(timezone.utc)
+    run.status = RunStatus.CANCELLED
+    run.finished_at = now
+
+    await db.execute(
+        update(Task)
+        .where(
+            Task.run_id == run.id,
+            Task.status.in_([TaskStatus.PENDING, TaskStatus.QUEUED]),
+        )
+        .values(status=TaskStatus.CANCELLED, finished_at=now)
+    )
+
+    await db.commit()
+
+    return {
+        "run_id": str(run.id),
+        "status": run.status.value,
+        "finished_at": run.finished_at,
+    }
