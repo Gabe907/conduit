@@ -9,13 +9,15 @@ import {
   type Node,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { RefreshCw } from "lucide-react";
+import { Plus, RefreshCw } from "lucide-react";
 import {
   getRun,
   listRuns,
   type RunDetail,
   type RunSummary,
 } from "../api/client";
+import { CreateRunModal } from "./CreateRunModal";
+import { TaskInspector } from "./TaskInspector";
 
 const TERMINAL_STATUSES = new Set([
   "completed",
@@ -49,6 +51,13 @@ export function Dashboard() {
   const [runDetail, setRunDetail] = useState<RunDetail | null>(null);
   const [loadingRuns, setLoadingRuns] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+
+  const selectedTask = useMemo(
+    () => runDetail?.tasks.find((t) => t.id === selectedTaskId) ?? null,
+    [runDetail, selectedTaskId]
+    );
 
   const fetchRuns = useCallback(async () => {
     try {
@@ -181,13 +190,22 @@ export function Dashboard() {
       <aside className="w-72 border-r border-zinc-800 flex flex-col bg-zinc-950">
         <div className="p-4 border-b border-zinc-800 flex items-center justify-between">
           <h2 className="text-sm font-medium text-zinc-200">Runs</h2>
-          <button
-            onClick={fetchRuns}
-            className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer"
-            title="Refresh runs"
-          >
-            <RefreshCw className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => setShowCreateModal(true)}
+              className="flex items-center gap-1 px-2 py-1 text-xs rounded-md bg-zinc-100 text-zinc-950 font-medium hover:bg-white cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              New
+            </button>
+            <button
+              onClick={fetchRuns}
+              className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer"
+              title="Refresh runs"
+            >
+              <RefreshCw className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-2 space-y-1">
@@ -196,7 +214,7 @@ export function Dashboard() {
           )}
           {!loadingRuns && runs.length === 0 && (
             <p className="text-xs text-zinc-500 p-3">
-              No runs yet. Trigger one via the API to see it here.
+              No runs yet. Click New to launch a pipeline run.
             </p>
           )}
           {runs.map((run) => {
@@ -205,7 +223,10 @@ export function Dashboard() {
             return (
               <button
                 key={id}
-                onClick={() => setSelectedRunId(id)}
+                onClick={() => {
+                  setSelectedRunId(id);
+                  setSelectedTaskId(null);
+                }}
                 className={`w-full text-left px-3 py-2.5 rounded-lg border transition-colors cursor-pointer ${
                   isSelected
                     ? "bg-zinc-900 border-zinc-700"
@@ -261,15 +282,26 @@ export function Dashboard() {
               </span>
             </div>
 
-            <div className="flex-1">
-              <ReactFlow
-                nodes={nodes}
-                edges={edges}
-                fitView
-              >
-                <Background color="#27272a" gap={20} />
-                <Controls />
-              </ReactFlow>
+            <div className="flex-1 flex min-h-0">
+              <div className="flex-1">
+                <ReactFlow
+                  nodes={nodes}
+                  edges={edges}
+                  onNodeClick={(_, node) => setSelectedTaskId(node.id)}
+                  onPaneClick={() => setSelectedTaskId(null)}
+                  fitView
+                >
+                  <Background color="#27272a" gap={20} />
+                  <Controls />
+                </ReactFlow>
+              </div>
+
+              {selectedTask && (
+                <TaskInspector
+                  task={selectedTask}
+                  onClose={() => setSelectedTaskId(null)}
+                />
+              )}
             </div>
           </>
         ) : (
@@ -278,6 +310,18 @@ export function Dashboard() {
           </div>
         )}
       </section>
+
+      {showCreateModal && (
+        <CreateRunModal
+          onClose={() => setShowCreateModal(false)}
+          onCreated={(created) => {
+            setShowCreateModal(false);
+            setSelectedTaskId(null);
+            setSelectedRunId(created.run_id);
+            fetchRuns();
+          }}
+        />
+      )}
     </div>
   );
 }
