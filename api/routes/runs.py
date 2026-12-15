@@ -47,6 +47,15 @@ class TaskSummary(BaseModel):
     job_type: str
     status: str
     dependencies: list[uuid.UUID] = Field(default_factory=list)
+    attempt: int = 0
+    max_retries: int = 3
+    worker_id: str | None = None
+    error_message: str | None = None
+    params: dict[str, Any] = Field(default_factory=dict)
+    input_dataset_id: uuid.UUID | None = None
+    output_dataset_id: uuid.UUID | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
 
 
 class CreateRunResponse(BaseModel):
@@ -189,6 +198,15 @@ async def get_run(
                 job_type=t.job_type,
                 status=t.status.value,
                 dependencies=deps_by_task[t.id],
+                attempt=t.attempt,
+                max_retries=t.max_retries,
+                worker_id=t.worker_id,
+                error_message=t.error_message,
+                params=t.params or {},
+                input_dataset_id=t.input_dataset_id,
+                output_dataset_id=t.output_dataset_id,
+                started_at=t.started_at,
+                finished_at=t.finished_at,
             )
             for t in tasks
         ],
