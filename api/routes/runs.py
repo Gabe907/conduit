@@ -46,6 +46,7 @@ class TaskSummary(BaseModel):
     node_key: str
     job_type: str
     status: str
+    dependencies: list[uuid.UUID] = Field(default_factory=list)
 
 
 class CreateRunResponse(BaseModel):
@@ -167,6 +168,15 @@ async def get_run(
         )
     )
     tasks = tasks_result.scalars().all()
+    task_ids = [t.id for t in tasks]
+
+    deps_by_task: dict[uuid.UUID, list[uuid.UUID]] = {t.id: [] for t in tasks}
+    if task_ids:
+        deps_result = await db.execute(
+            select(TaskDependency).where(TaskDependency.task_id.in_(task_ids))
+        )
+        for dep in deps_result.scalars().all():
+            deps_by_task[dep.task_id].append(dep.depends_on_task_id)
 
     return CreateRunResponse(
         run_id=run.id,
@@ -178,6 +188,7 @@ async def get_run(
                 node_key=t.node_key,
                 job_type=t.job_type,
                 status=t.status.value,
+                dependencies=deps_by_task[t.id],
             )
             for t in tasks
         ],

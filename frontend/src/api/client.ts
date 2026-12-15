@@ -108,6 +108,7 @@ export interface Task {
   node_key: string;
   job_type: string;
   status: string;
+  dependencies?: string[];
 }
 
 export interface RunDetail {

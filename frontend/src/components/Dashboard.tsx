@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ReactFlow, Background, Controls, type Node } from "@xyflow/react";
+import {
+  ReactFlow,
+  Background,
+  Controls,
+  MarkerType,
+  Position,
+  type Edge,
+  type Node,
+} from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { RefreshCw } from "lucide-react";
 import {
@@ -94,30 +102,77 @@ export function Dashboard() {
     };
   }, [selectedRunId, runDetail?.status]);
 
-  const nodes: Node[] = useMemo(() => {
-    if (!runDetail) return [];
-    return runDetail.tasks.map((task, index) => ({
-      id: task.id,
-      position: { x: (index % 3) * 260 + 40, y: Math.floor(index / 3) * 140 + 40 },
-      data: {
-        label: (
-          <div className="text-left">
-            <div className="font-semibold text-xs text-zinc-100">
-              {task.node_key}
-            </div>
-            <div className="text-[11px] text-zinc-400 mt-0.5">
-              {task.job_type}
-            </div>
-            <div className="text-[10px] uppercase tracking-wider mt-1.5 opacity-80">
-              {task.status}
-            </div>
-          </div>
-        ),
-      },
-      className: `rounded-lg border px-3 py-2 w-48 shadow-sm ${getStatusClasses(
-        task.status
-      )}`,
-    }));
+  const { nodes, edges } = useMemo<{ nodes: Node[]; edges: Edge[] }>(() => {
+    if (!runDetail) return { nodes: [], edges: [] };
+
+    const taskMap = new Map(runDetail.tasks.map((t) => [t.id, t]));
+    const depthCache = new Map<string, number>();
+
+    function getDepth(taskId: string, visiting = new Set<string>()): number {
+      if (depthCache.has(taskId)) return depthCache.get(taskId)!;
+      if (visiting.has(taskId)) return 0;
+
+      visiting.add(taskId);
+      const task = taskMap.get(taskId);
+      const deps = task?.dependencies ?? [];
+      const depth =
+        deps.length === 0
+          ? 0
+          : 1 + Math.max(...deps.map((depId) => getDepth(depId, visiting)));
+
+      depthCache.set(taskId, depth);
+      return depth;
+    }
+
+    const columns = new Map<number, typeof runDetail.tasks>();
+    for (const task of runDetail.tasks) {
+      const col = getDepth(task.id);
+      if (!columns.has(col)) columns.set(col, []);
+      columns.get(col)!.push(task);
+    }
+
+    const computedNodes: Node[] = [];
+    for (const [col, colTasks] of columns.entries()) {
+      colTasks.forEach((task, row) => {
+        computedNodes.push({
+          id: task.id,
+          sourcePosition: Position.Right,
+          targetPosition: Position.Left,
+          position: { x: col * 280 + 40, y: row * 140 + 40 },
+          data: {
+            label: (
+              <div className="text-left">
+                <div className="font-semibold text-xs text-zinc-100">
+                  {task.node_key}
+                </div>
+                <div className="text-[11px] text-zinc-400 mt-0.5">
+                  {task.job_type}
+                </div>
+                <div className="text-[10px] uppercase tracking-wider mt-1.5 opacity-80">
+                  {task.status}
+                </div>
+              </div>
+            ),
+          },
+          className: `rounded-lg border px-3 py-2 w-48 shadow-sm ${getStatusClasses(
+            task.status
+          )}`,
+        });
+      });
+    }
+
+    const computedEdges: Edge[] = runDetail.tasks.flatMap((task) =>
+      (task.dependencies ?? []).map((depId) => ({
+        id: `${depId}-${task.id}`,
+        source: depId,
+        target: task.id,
+        animated: task.status.toLowerCase() === "running",
+        markerEnd: { type: MarkerType.ArrowClosed, color: "#71717a" },
+        style: { stroke: "#71717a", strokeWidth: 2 },
+      }))
+    );
+
+    return { nodes: computedNodes, edges: computedEdges };
   }, [runDetail]);
 
   return (
@@ -209,7 +264,7 @@ export function Dashboard() {
             <div className="flex-1">
               <ReactFlow
                 nodes={nodes}
-                edges={[]}
+                edges={edges}
                 fitView
               >
                 <Background color="#27272a" gap={20} />
