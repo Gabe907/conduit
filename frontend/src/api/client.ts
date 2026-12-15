@@ -102,3 +102,33 @@ export async function register(
     }),
   });
 }
+
+export interface Task {
+  id: string;
+  node_key: string;
+  job_type: string;
+  status: string;
+}
+
+export interface RunDetail {
+  run_id: string;
+  name: string;
+  status: string;
+  tasks: Task[];
+}
+
+export interface RunSummary {
+  run_id?: string;
+  id?: string;
+  name: string;
+  status: string;
+  created_at?: string;
+}
+
+export async function listRuns(): Promise<RunSummary[]> {
+  return apiFetch<RunSummary[]>("/runs");
+}
+
+export async function getRun(runId: string): Promise<RunDetail> {
+  return apiFetch<RunDetail>(`/runs/${runId}`);
+}

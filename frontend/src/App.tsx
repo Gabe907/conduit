@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { clearToken, getMe, getToken, type User } from "./api/client";
 import { AuthPage } from "./components/AuthPage";
+import { Dashboard } from "./components/Dashboard";
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -60,11 +61,7 @@ export function App() {
         </div>
       </header>
 
-      <main className="p-6">
-        <p className="text-sm text-zinc-400">
-          Authenticated. Ready to build the DAG runs dashboard.
-        </p>
-      </main>
+      <Dashboard />
     </div>
   );
 }

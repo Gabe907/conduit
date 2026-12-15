@@ -1,0 +1,228 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ReactFlow, Background, Controls, type Node } from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
+import { RefreshCw } from "lucide-react";
+import {
+  getRun,
+  listRuns,
+  type RunDetail,
+  type RunSummary,
+} from "../api/client";
+
+const TERMINAL_STATUSES = new Set([
+  "completed",
+  "succeeded",
+  "failed",
+  "canceled",
+  "cancelled",
+]);
+
+function getStatusClasses(status: string): string {
+  switch (status.toLowerCase()) {
+    case "completed":
+    case "succeeded":
+      return "bg-emerald-950 text-emerald-300 border-emerald-700";
+    case "running":
+      return "bg-blue-950 text-blue-300 border-blue-700";
+    case "failed":
+      return "bg-red-950 text-red-300 border-red-700";
+    default:
+      return "bg-zinc-900 text-zinc-300 border-zinc-700";
+  }
+}
+
+function getRunId(run: RunSummary): string {
+  return run.run_id ?? run.id ?? "";
+}
+
+export function Dashboard() {
+  const [runs, setRuns] = useState<RunSummary[]>([]);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [runDetail, setRunDetail] = useState<RunDetail | null>(null);
+  const [loadingRuns, setLoadingRuns] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const fetchRuns = useCallback(async () => {
+    try {
+      setError(null);
+      const data = await listRuns();
+      setRuns(data);
+      if (data.length > 0 && !selectedRunId) {
+        setSelectedRunId(getRunId(data[0]));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load runs");
+    } finally {
+      setLoadingRuns(false);
+    }
+  }, [selectedRunId]);
+
+  useEffect(() => {
+    fetchRuns();
+  }, [fetchRuns]);
+
+  useEffect(() => {
+    if (!selectedRunId) return;
+
+    let active = true;
+
+    async function fetchDetail() {
+      try {
+        const detail = await getRun(selectedRunId!);
+        if (active) setRunDetail(detail);
+      } catch (err) {
+        if (active) {
+          setError(
+            err instanceof Error ? err.message : "Failed to load run details"
+          );
+        }
+      }
+    }
+
+    fetchDetail();
+
+    const interval = setInterval(() => {
+      if (runDetail && TERMINAL_STATUSES.has(runDetail.status.toLowerCase())) {
+        return;
+      }
+      fetchDetail();
+    }, 2000);
+
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [selectedRunId, runDetail?.status]);
+
+  const nodes: Node[] = useMemo(() => {
+    if (!runDetail) return [];
+    return runDetail.tasks.map((task, index) => ({
+      id: task.id,
+      position: { x: (index % 3) * 260 + 40, y: Math.floor(index / 3) * 140 + 40 },
+      data: {
+        label: (
+          <div className="text-left">
+            <div className="font-semibold text-xs text-zinc-100">
+              {task.node_key}
+            </div>
+            <div className="text-[11px] text-zinc-400 mt-0.5">
+              {task.job_type}
+            </div>
+            <div className="text-[10px] uppercase tracking-wider mt-1.5 opacity-80">
+              {task.status}
+            </div>
+          </div>
+        ),
+      },
+      className: `rounded-lg border px-3 py-2 w-48 shadow-sm ${getStatusClasses(
+        task.status
+      )}`,
+    }));
+  }, [runDetail]);
+
+  return (
+    <div className="flex h-[calc(100vh-53px)]">
+      {/* Sidebar: Runs List */}
+      <aside className="w-72 border-r border-zinc-800 flex flex-col bg-zinc-950">
+        <div className="p-4 border-b border-zinc-800 flex items-center justify-between">
+          <h2 className="text-sm font-medium text-zinc-200">Runs</h2>
+          <button
+            onClick={fetchRuns}
+            className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer"
+            title="Refresh runs"
+          >
+            <RefreshCw className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-2 space-y-1">
+          {loadingRuns && (
+            <p className="text-xs text-zinc-500 p-3">Loading runs...</p>
+          )}
+          {!loadingRuns && runs.length === 0 && (
+            <p className="text-xs text-zinc-500 p-3">
+              No runs yet. Trigger one via the API to see it here.
+            </p>
+          )}
+          {runs.map((run) => {
+            const id = getRunId(run);
+            const isSelected = id === selectedRunId;
+            return (
+              <button
+                key={id}
+                onClick={() => setSelectedRunId(id)}
+                className={`w-full text-left px-3 py-2.5 rounded-lg border transition-colors cursor-pointer ${
+                  isSelected
+                    ? "bg-zinc-900 border-zinc-700"
+                    : "border-transparent hover:bg-zinc-900/50"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium truncate text-zinc-100">
+                    {run.name}
+                  </span>
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded border ${getStatusClasses(
+                      run.status
+                    )}`}
+                  >
+                    {run.status}
+                  </span>
+                </div>
+                <div className="text-[11px] text-zinc-500 font-mono truncate mt-1">
+                  {id}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </aside>
+
+      {/* Main Panel: DAG Viewer */}
+      <section className="flex-1 flex flex-col bg-zinc-950">
+        {error && (
+          <div className="m-4 text-xs text-red-400 bg-red-950/40 border border-red-900 rounded-lg p-3">
+            {error}
+          </div>
+        )}
+
+        {runDetail ? (
+          <>
+            <div className="px-6 py-3 border-b border-zinc-800 flex items-center justify-between">
+              <div>
+                <h1 className="text-base font-semibold text-zinc-100">
+                  {runDetail.name}
+                </h1>
+                <p className="text-xs text-zinc-500 font-mono">
+                  {runDetail.run_id}
+                </p>
+              </div>
+              <span
+                className={`text-xs px-2.5 py-1 rounded-md border ${getStatusClasses(
+                  runDetail.status
+                )}`}
+              >
+                {runDetail.status}
+              </span>
+            </div>
+
+            <div className="flex-1">
+              <ReactFlow
+                nodes={nodes}
+                edges={[]}
+                fitView
+              >
+                <Background color="#27272a" gap={20} />
+                <Controls />
+              </ReactFlow>
+            </div>
+          </>
+        ) : (
+          <div className="flex-1 flex items-center justify-center text-sm text-zinc-500">
+            Select a run from the sidebar to inspect its tasks.
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
