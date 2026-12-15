@@ -109,6 +109,15 @@ export interface Task {
   job_type: string;
   status: string;
   dependencies?: string[];
+  attempt?: number;
+  max_retries?: number;
+  worker_id?: string | null;
+  error_message?: string | null;
+  params?: Record<string, unknown>;
+  input_dataset_id?: string | null;
+  output_dataset_id?: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
 }
 
 export interface RunDetail {
@@ -124,6 +133,26 @@ export interface RunSummary {
   name: string;
   status: string;
   created_at?: string;
+}
+
+export interface CreateRunTaskInput {
+  key: string;
+  job_type: string;
+  depends_on: string[];
+  params?: Record<string, unknown>;
+  input_dataset_id?: string | null;
+}
+
+export interface CreateRunRequest {
+  name: string;
+  tasks: CreateRunTaskInput[];
+}
+
+export async function createRun(payload: CreateRunRequest): Promise<RunDetail> {
+  return apiFetch<RunDetail>("/runs", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function listRuns(): Promise<RunSummary[]> {
