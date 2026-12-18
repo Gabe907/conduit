@@ -143,6 +143,7 @@ export function Dashboard() {
     const computedNodes: Node[] = [];
     for (const [col, colTasks] of columns.entries()) {
       colTasks.forEach((task, row) => {
+        const isSelected = task.id === selectedTaskId;
         computedNodes.push({
           id: task.id,
           sourcePosition: Position.Right,
@@ -163,9 +164,9 @@ export function Dashboard() {
               </div>
             ),
           },
-          className: `rounded-lg border px-3 py-2 w-48 shadow-sm ${getStatusClasses(
+          className: `rounded-lg border px-3 py-2 w-48 shadow-sm transition-all ${getStatusClasses(
             task.status
-          )}`,
+          )} ${isSelected ? "ring-2 ring-zinc-100 ring-offset-2 ring-offset-zinc-950" : ""}`,
         });
       });
     }
@@ -182,7 +183,7 @@ export function Dashboard() {
     );
 
     return { nodes: computedNodes, edges: computedEdges };
-  }, [runDetail]);
+  }, [runDetail, selectedTaskId]);
 
   return (
     <div className="flex h-[calc(100vh-53px)]">
