@@ -76,6 +76,12 @@ export function Dashboard() {
     }
   }, [selectedRunId]);
 
+  useEffect(() => {
+    if (!error) return;
+    const timer = setTimeout(() => setError(null), 5000);
+    return () => clearTimeout(timer);
+  }, [error]);
+
   const handleCancel = async () => {
     if (!selectedRunId) return;
     try {
