@@ -223,7 +223,7 @@ export function Dashboard() {
     <div className="flex h-[calc(100vh-53px)]">
       {/* Sidebar: Runs List */}
       <aside className="w-72 border-r border-zinc-800 flex flex-col bg-zinc-950">
-        <div className="p-4 border-b border-zinc-800 flex items-center justify-between">
+        <div className="h-16 px-4 border-b border-zinc-800 flex items-center justify-between shrink-0">
           <h2 className="text-sm font-medium text-zinc-200">Runs</h2>
           <div className="flex items-center gap-1">
             <button
@@ -299,12 +299,12 @@ export function Dashboard() {
 
         {runDetail ? (
           <>
-            <div className="px-6 py-3 border-b border-zinc-800 flex items-center justify-between">
+            <div className="h-16 px-6 border-b border-zinc-800 flex items-center justify-between shrink-0">
               <div>
-                <h1 className="text-base font-semibold text-zinc-100">
+                <h1 className="text-base font-semibold text-zinc-100 leading-tight">
                   {runDetail.name}
                 </h1>
-                <p className="text-xs text-zinc-500 font-mono">
+                <p className="text-xs text-zinc-500 font-mono mt-0.5">
                   {runDetail.run_id}
                 </p>
               </div>
@@ -327,6 +327,12 @@ export function Dashboard() {
                 </span>
               </div>
             </div>
+
+            {error && (
+              <div className="mx-6 mt-3 text-xs text-red-400 bg-red-950/40 border border-red-900 rounded-lg px-3 py-2">
+                {error}
+              </div>
+            )}
 
             <div className="flex-1 flex min-h-0">
               <div className="flex-1">
