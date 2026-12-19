@@ -107,7 +107,14 @@ export function Dashboard() {
     async function fetchDetail() {
       try {
         const detail = await getRun(selectedRunId!);
-        if (active) setRunDetail(detail);
+        if (active) {
+          setRunDetail(detail);
+          setRuns((prev) =>
+            prev.map((r) =>
+              getRunId(r) === detail.run_id ? { ...r, status: detail.status } : r
+            )
+          );
+        }
       } catch (err) {
         if (active) {
           setError(
