@@ -343,6 +343,7 @@ export function Dashboard() {
                   onPaneClick={() => setSelectedTaskId(null)}
                   fitView
                   fitViewOptions={{ padding: 0.2 }}
+                  proOptions={{ hideAttribution: true }}
                 >
                   <Background color="#27272a" gap={20} />
                   <Controls className="[&>button]:bg-zinc-900 [&>button]:border-zinc-800 [&>button]:text-zinc-300 [&>button:hover]:bg-zinc-800" />

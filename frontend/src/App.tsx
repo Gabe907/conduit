@@ -48,8 +48,8 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
-      <header className="border-b border-zinc-800 px-6 py-3 flex items-center justify-between">
-        <span className="font-semibold tracking-tight">Conduit</span>
+      <header className="h-[53px] border-b border-zinc-800 pl-4 pr-6 flex items-center justify-between">
+        <span className="text-[28px] leading-none font-medium tracking-[-0.04em]">Conduit</span>
         <div className="flex items-center gap-4 text-sm">
           <span className="text-zinc-400">{user.email}</span>
           <button
