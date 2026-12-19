@@ -162,3 +162,13 @@ export async function listRuns(): Promise<RunSummary[]> {
 export async function getRun(runId: string): Promise<RunDetail> {
   return apiFetch<RunDetail>(`/runs/${runId}`);
 }
+
+export async function cancelRun(runId: string): Promise<{
+  run_id: string;
+  status: string;
+  finished_at: string;
+}> {
+  return apiFetch(`/runs/${runId}/cancel`, {
+    method: "POST",
+  });
+}

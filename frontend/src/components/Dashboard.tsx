@@ -11,6 +11,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { Plus, RefreshCw } from "lucide-react";
 import {
+  cancelRun,
   getRun,
   listRuns,
   type RunDetail,
@@ -53,6 +54,7 @@ export function Dashboard() {
   const [error, setError] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
 
   const selectedTask = useMemo(
     () => runDetail?.tasks.find((t) => t.id === selectedTaskId) ?? null,
@@ -73,6 +75,25 @@ export function Dashboard() {
       setLoadingRuns(false);
     }
   }, [selectedRunId]);
+
+  const handleCancel = async () => {
+    if (!selectedRunId) return;
+    try {
+      setCancelling(true);
+      setError(null);
+      await cancelRun(selectedRunId);
+      const [updatedRuns, updatedDetail] = await Promise.all([
+        listRuns(),
+        getRun(selectedRunId),
+      ]);
+      setRuns(updatedRuns);
+      setRunDetail(updatedDetail);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to cancel run");
+    } finally {
+      setCancelling(false);
+    }
+  };
 
   useEffect(() => {
     fetchRuns();
@@ -274,13 +295,24 @@ export function Dashboard() {
                   {runDetail.run_id}
                 </p>
               </div>
-              <span
-                className={`text-xs px-2.5 py-1 rounded-md border ${getStatusClasses(
-                  runDetail.status
-                )}`}
-              >
-                {runDetail.status}
-              </span>
+              <div className="flex items-center gap-2">
+                {!TERMINAL_STATUSES.has(runDetail.status.toLowerCase()) && (
+                  <button
+                    onClick={handleCancel}
+                    disabled={cancelling}
+                    className="text-xs px-2.5 py-1 rounded-md border border-red-800 bg-red-950/60 text-red-300 hover:bg-red-900/60 disabled:opacity-50 cursor-pointer"
+                  >
+                    {cancelling ? "Cancelling..." : "Cancel"}
+                  </button>
+                )}
+                <span
+                  className={`text-xs px-2.5 py-1 rounded-md border ${getStatusClasses(
+                    runDetail.status
+                  )}`}
+                >
+                  {runDetail.status}
+                </span>
+              </div>
             </div>
 
             <div className="flex-1 flex min-h-0">
