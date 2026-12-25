@@ -18,8 +18,12 @@ LEASE_SECONDS = 30
 
 async def unlock_downstream_and_check_run(db, completed_task: Task) -> list[Task]:
     """Unlocks child tasks whose parents have all succeeded, and marks the run done if finished."""
+    # Lock the run row so sibling completions are handled one at a time. Without
+    # this, two parents finishing together each see the other as unfinished.
     run_status = await db.scalar(
-        select(PipelineRun.status).where(PipelineRun.id == completed_task.run_id)
+        select(PipelineRun.status)
+        .where(PipelineRun.id == completed_task.run_id)
+        .with_for_update()
     )
     if run_status in (RunStatus.CANCELLED, RunStatus.FAILED):
         return []
