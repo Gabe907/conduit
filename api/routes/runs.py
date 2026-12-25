@@ -362,15 +362,23 @@ async def cancel_run(
 @router.delete("/{run_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_run(
     run_id: UUID,
+    current_user: User = Depends(require_role(UserRole.ADMIN, UserRole.MEMBER)),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
 ):
     result = await db.execute(
-        delete(PipelineRun)
-        .where(PipelineRun.id == run_id, PipelineRun.user_id == current_user.id)
-        .returning(PipelineRun.id)
+        select(PipelineRun).where(
+            PipelineRun.id == run_id,
+            PipelineRun.org_id == current_user.org_id,
+        )
     )
-    if not result.scalar_one_or_none():
+    run = result.scalar_one_or_none()
+
+    if not run:
         raise HTTPException(status_code=404, detail="Run not found")
 
+    if run.status in (RunStatus.PENDING, RunStatus.RUNNING):
+        raise HTTPException(status_code=409, detail="Cancel the run before deleting it")
+
+    # Tasks and dependency edges are removed by ON DELETE CASCADE
+    await db.execute(delete(PipelineRun).where(PipelineRun.id == run_id))
     await db.commit()
