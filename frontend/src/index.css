@@ -1,1 +1,12 @@
 @import "tailwindcss";
+
+/* React Flow styles are unlayered, so Tailwind utilities cannot override them */
+.react-flow__controls-button {
+  background: #18181b;
+  border-bottom-color: #27272a;
+  color: #d4d4d8;
+  fill: currentColor;
+}
+.react-flow__controls-button:hover {
+  background: #27272a;
+}

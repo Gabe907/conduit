@@ -4,9 +4,7 @@ import {
   Background,
   Controls,
   MarkerType,
-  Position,
   type Edge,
-  type Node,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Plus, RefreshCw } from "lucide-react";
@@ -19,6 +17,8 @@ import {
 } from "../api/client";
 import { CreateRunModal } from "./CreateRunModal";
 import { TaskInspector } from "./TaskInspector";
+import { TaskNode, type TaskNodeType } from "./TaskNode";
+import { formatDuration, getStatusStyle } from "../status";
 
 const TERMINAL_STATUSES = new Set([
   "completed",
@@ -28,22 +28,21 @@ const TERMINAL_STATUSES = new Set([
   "cancelled",
 ]);
 
-function getStatusClasses(status: string): string {
-  switch (status.toLowerCase()) {
-    case "completed":
-    case "succeeded":
-      return "bg-emerald-950 text-emerald-300 border-emerald-700";
-    case "running":
-      return "bg-blue-950 text-blue-300 border-blue-700";
-    case "failed":
-      return "bg-red-950 text-red-300 border-red-700";
-    default:
-      return "bg-zinc-900 text-zinc-300 border-zinc-700";
-  }
-}
+// Defined outside the component so React Flow gets a stable object
+const nodeTypes = { task: TaskNode };
 
 function getRunId(run: RunSummary): string {
   return run.run_id ?? run.id ?? "";
+}
+
+function formatStarted(iso?: string): string | null {
+  if (!iso) return null;
+  return new Date(iso).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }
 
 export function Dashboard() {
@@ -145,7 +144,7 @@ export function Dashboard() {
     };
   }, [selectedRunId, runDetail?.status]);
 
-  const { nodes, edges } = useMemo<{ nodes: Node[]; edges: Edge[] }>(() => {
+  const { nodes, edges } = useMemo<{ nodes: TaskNodeType[]; edges: Edge[] }>(() => {
     if (!runDetail) return { nodes: [], edges: [] };
 
     const taskMap = new Map(runDetail.tasks.map((t) => [t.id, t]));
@@ -167,60 +166,63 @@ export function Dashboard() {
       return depth;
     }
 
+    // The API returns tasks unordered, so sort to stop rows swapping between polls
+    const sorted = [...runDetail.tasks].sort((x, y) =>
+      x.node_key.localeCompare(y.node_key)
+    );
+
     const columns = new Map<number, typeof runDetail.tasks>();
-    for (const task of runDetail.tasks) {
+    for (const task of sorted) {
       const col = getDepth(task.id);
       if (!columns.has(col)) columns.set(col, []);
       columns.get(col)!.push(task);
     }
 
-    const computedNodes: Node[] = [];
+    const parentIds = new Set(sorted.flatMap((t) => t.dependencies ?? []));
+    const tallest = Math.max(0, ...[...columns.values()].map((c) => c.length));
+
+    const computedNodes: TaskNodeType[] = [];
     for (const [col, colTasks] of columns.entries()) {
       colTasks.forEach((task, row) => {
-        const isSelected = task.id === selectedTaskId;
         computedNodes.push({
           id: task.id,
-          sourcePosition: Position.Right,
-          targetPosition: Position.Left,
-          position: { x: col * 280 + 40, y: row * 140 + 40 },
-          data: {
-            label: (
-              <div className="text-left">
-                <div className="font-semibold text-xs text-zinc-100">
-                  {task.node_key}
-                </div>
-                <div className="text-[11px] text-zinc-400 mt-0.5">
-                  {task.job_type}
-                </div>
-                <div className="text-[10px] uppercase tracking-wider mt-1.5 opacity-80">
-                  {task.status}
-                </div>
-              </div>
-            ),
+          type: "task",
+          // Center shorter columns against the tallest one
+          position: {
+            x: col * 300,
+            y: (row + (tallest - colTasks.length) / 2) * 120,
           },
-          className: `rounded-lg border px-3 py-2 w-48 shadow-sm transition-all ${getStatusClasses(
-            task.status
-          )} ${isSelected ? "ring-2 ring-zinc-100 ring-offset-2 ring-offset-zinc-950" : ""}`,
+          selected: task.id === selectedTaskId,
+          data: {
+            task,
+            hasInput: (task.dependencies?.length ?? 0) > 0,
+            hasOutput: parentIds.has(task.id),
+          },
         });
       });
     }
 
-    const computedEdges: Edge[] = runDetail.tasks.flatMap((task) =>
-      (task.dependencies ?? []).map((depId) => ({
-        id: `${depId}-${task.id}`,
-        source: depId,
-        target: task.id,
-        animated: task.status.toLowerCase() === "running",
-        markerEnd: { type: MarkerType.ArrowClosed, color: "#71717a" },
-        style: { stroke: "#71717a", strokeWidth: 2 },
-      }))
+    const computedEdges: Edge[] = sorted.flatMap((task) =>
+      (task.dependencies ?? []).map((depId) => {
+        const source = taskMap.get(depId);
+        const color = getStatusStyle(source?.status ?? "pending", source?.attempt).edge;
+        return {
+          id: `${depId}-${task.id}`,
+          source: depId,
+          target: task.id,
+          type: "smoothstep",
+          animated: task.status.toLowerCase() === "running",
+          markerEnd: { type: MarkerType.ArrowClosed, color, width: 14, height: 14 },
+          style: { stroke: color, strokeWidth: 1.5 },
+        };
+      })
     );
 
     return { nodes: computedNodes, edges: computedEdges };
   }, [runDetail, selectedTaskId]);
 
   return (
-    <div className="flex h-[calc(100vh-53px)]">
+    <div className="flex h-[calc(100vh-55px)]">
       {/* Sidebar: Runs List */}
       <aside className="w-72 border-r border-zinc-800 flex flex-col bg-zinc-950">
         <div className="h-16 px-4 border-b border-zinc-800 flex items-center justify-between shrink-0">
@@ -268,20 +270,22 @@ export function Dashboard() {
                     : "border-transparent hover:bg-zinc-900/50"
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${getStatusStyle(run.status).dot}`}
+                    title={run.status}
+                  />
                   <span className="text-sm font-medium truncate text-zinc-100">
                     {run.name}
                   </span>
-                  <span
-                    className={`text-[10px] px-1.5 py-0.5 rounded border ${getStatusClasses(
-                      run.status
-                    )}`}
-                  >
-                    {run.status}
-                  </span>
                 </div>
-                <div className="text-[11px] text-zinc-500 font-mono truncate mt-1">
-                  {id}
+                <div className="flex justify-between gap-2 text-[11px] text-zinc-500 mt-1 pl-4">
+                  <span className="font-mono">{id.slice(0, 8)}</span>
+                  <span className="tabular-nums">
+                    {[formatStarted(run.created_at), formatDuration(run.created_at, run.finished_at)]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
                 </div>
               </button>
             );
@@ -304,8 +308,13 @@ export function Dashboard() {
                 <h1 className="text-base font-semibold text-zinc-100 leading-tight">
                   {runDetail.name}
                 </h1>
-                <p className="text-xs text-zinc-500 font-mono mt-0.5">
-                  {runDetail.run_id}
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  <span className="font-mono" title={runDetail.run_id}>
+                    {runDetail.run_id.slice(0, 8)}
+                  </span>
+                  {" · "}
+                  {runDetail.tasks.filter((t) => t.status === "succeeded").length}/
+                  {runDetail.tasks.length} tasks succeeded
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -319,34 +328,31 @@ export function Dashboard() {
                   </button>
                 )}
                 <span
-                  className={`text-xs px-2.5 py-1 rounded-md border ${getStatusClasses(
-                    runDetail.status
-                  )}`}
+                  className={`text-xs px-2.5 py-1 rounded-md border ${
+                    getStatusStyle(runDetail.status).badge
+                  }`}
                 >
                   {runDetail.status}
                 </span>
               </div>
             </div>
 
-            {error && (
-              <div className="mx-6 mt-3 text-xs text-red-400 bg-red-950/40 border border-red-900 rounded-lg px-3 py-2">
-                {error}
-              </div>
-            )}
-
             <div className="flex-1 flex min-h-0">
               <div className="flex-1">
                 <ReactFlow
                   nodes={nodes}
                   edges={edges}
+                  key={runDetail.run_id}
+                  nodeTypes={nodeTypes}
+                  nodesConnectable={false}
                   onNodeClick={(_, node) => setSelectedTaskId(node.id)}
                   onPaneClick={() => setSelectedTaskId(null)}
                   fitView
-                  fitViewOptions={{ padding: 0.2 }}
+                  fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
                   proOptions={{ hideAttribution: true }}
                 >
                   <Background color="#27272a" gap={20} />
-                  <Controls className="[&>button]:bg-zinc-900 [&>button]:border-zinc-800 [&>button]:text-zinc-300 [&>button:hover]:bg-zinc-800" />
+                  <Controls showInteractive={false} />
                 </ReactFlow>
               </div>
 

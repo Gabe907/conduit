@@ -61,6 +61,14 @@ export function App() {
         </div>
       </header>
 
+      <div className="flex h-0.5">
+        {["bg-zinc-500", "bg-red-500", "bg-orange-500", "bg-blue-500", "bg-yellow-400", "bg-emerald-500"].map(
+          (color) => (
+            <span key={color} className={`flex-1 ${color}`} />
+          )
+        )}
+      </div>
+
       <Dashboard />
     </div>
   );

@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import type { Task } from "../api/client";
+import { getStatusKey, getStatusStyle } from "../status";
 
 interface TaskInspectorProps {
   task: Task;
@@ -31,7 +32,11 @@ export function TaskInspector({ task, onClose }: TaskInspectorProps) {
         <div className="grid grid-cols-2 gap-3">
           <div>
             <span className="text-zinc-500 block">Status</span>
-            <span className="text-zinc-100 uppercase font-medium">{task.status}</span>
+            <span
+              className={`font-medium ${getStatusStyle(task.status, task.attempt).text}`}
+            >
+              {getStatusKey(task.status, task.attempt)}
+            </span>
           </div>
           <div>
             <span className="text-zinc-500 block">Attempts</span>
