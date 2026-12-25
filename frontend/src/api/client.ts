@@ -133,6 +133,7 @@ export interface RunSummary {
   name: string;
   status: string;
   created_at?: string;
+  finished_at?: string | null;
 }
 
 export interface CreateRunTaskInput {
