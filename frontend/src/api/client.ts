@@ -66,6 +66,10 @@ export async function apiFetch<T>(
     throw new Error(message);
   }
 
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
   return response.json() as Promise<T>;
 }
 
@@ -171,5 +175,11 @@ export async function cancelRun(runId: string): Promise<{
 }> {
   return apiFetch(`/runs/${runId}/cancel`, {
     method: "POST",
+  });
+}
+
+export async function deleteRun(runId: string): Promise<void> {
+  return apiFetch(`/runs/${runId}`, {
+    method: "DELETE",
   });
 }

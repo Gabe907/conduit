@@ -8,7 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from sqlalchemy import select, update, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.security import get_current_user, require_role
@@ -358,3 +358,19 @@ async def cancel_run(
         "status": run.status.value,
         "finished_at": run.finished_at,
     }
+
+@router.delete("/{run_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_run(
+    run_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    result = await db.execute(
+        delete(PipelineRun)
+        .where(PipelineRun.id == run_id, PipelineRun.user_id == current_user.id)
+        .returning(PipelineRun.id)
+    )
+    if not result.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Run not found")
+
+    await db.commit()
