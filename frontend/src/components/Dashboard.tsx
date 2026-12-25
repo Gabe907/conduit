@@ -7,9 +7,10 @@ import {
   type Edge,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { Plus, RefreshCw } from "lucide-react";
+import { Plus, RefreshCw, X } from "lucide-react";
 import {
   cancelRun,
+  deleteRun,
   getRun,
   listRuns,
   type RunDetail,
@@ -97,6 +98,23 @@ export function Dashboard() {
       setError(err instanceof Error ? err.message : "Failed to cancel run");
     } finally {
       setCancelling(false);
+    }
+  };
+
+  const handleDelete = async (runId: string, name: string) => {
+    if (!window.confirm(`Delete "${name}"? This can't be undone.`)) return;
+    try {
+      setError(null);
+      await deleteRun(runId);
+      const remaining = runs.filter((r) => getRunId(r) !== runId);
+      setRuns(remaining);
+      if (runId === selectedRunId) {
+        setSelectedTaskId(null);
+        setRunDetail(null);
+        setSelectedRunId(remaining[0] ? getRunId(remaining[0]) : null);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete run");
     }
   };
 
@@ -258,8 +276,8 @@ export function Dashboard() {
             const id = getRunId(run);
             const isSelected = id === selectedRunId;
             return (
+              <div key={id} className="relative">
               <button
-                key={id}
                 onClick={() => {
                   setSelectedRunId(id);
                   setSelectedTaskId(null);
@@ -270,7 +288,7 @@ export function Dashboard() {
                     : "border-transparent hover:bg-zinc-900/50"
                 }`}
               >
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 pr-7">
                   <span
                     className={`w-2 h-2 rounded-full shrink-0 ${getStatusStyle(run.status).dot}`}
                     title={run.status}
@@ -288,6 +306,17 @@ export function Dashboard() {
                   </span>
                 </div>
               </button>
+              {TERMINAL_STATUSES.has(run.status.toLowerCase()) && (
+                <button
+                  onClick={() => handleDelete(id, run.name)}
+                  className="absolute top-2 right-2 p-0.5 rounded-md border border-zinc-700 text-zinc-400 transition-colors hover:bg-red-600 hover:border-red-600 hover:text-white cursor-pointer"
+                  title="Delete run"
+                  aria-label={`Delete ${run.name}`}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+              </div>
             );
           })}
         </div>
@@ -296,7 +325,7 @@ export function Dashboard() {
       {/* Main Panel: DAG Viewer */}
       <section className="flex-1 flex flex-col bg-zinc-950">
         {error && (
-          <div className="m-4 text-xs text-red-400 bg-red-950/40 border border-red-900 rounded-lg p-3">
+          <div className="mx-6 mt-3 -mb-1.5 text-xs text-red-400 bg-red-950/40 border border-red-900 rounded-lg p-3">
             {error}
           </div>
         )}
