@@ -57,7 +57,14 @@ export function getStatusStyle(status: string, attempt = 0) {
   return STYLES[getStatusKey(status, attempt)];
 }
 
-export function formatDuration(ms: number): string {
+export function formatDuration(
+  start?: string | null,
+  end?: string | null
+): string | null {
+  if (!start || !end) return null;
+  const ms = new Date(end).getTime() - new Date(start).getTime();
+  if (Number.isNaN(ms) || ms < 0) return null;
+
   if (ms < 1000) return `${Math.round(ms)}ms`;
 
   const totalSeconds = Math.floor(ms / 1000);
