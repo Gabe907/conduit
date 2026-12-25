@@ -21,7 +21,7 @@ async def unlock_downstream_and_check_run(db, completed_task: Task) -> list[Task
     run_status = await db.scalar(
         select(PipelineRun.status).where(PipelineRun.id == completed_task.run_id)
     )
-    if run_status == RunStatus.CANCELLED:
+    if run_status in (RunStatus.CANCELLED, RunStatus.FAILED):
         return []
     # 1. Find all immediate child task IDs
     children_result = await db.execute(
@@ -118,6 +118,9 @@ async def process_task(task_id_str: str) -> None:
             return
 
         fencing_token = task.fencing_token
+        # Keep plain copies: rollback() expires the ORM object, and reading it
+        # afterwards raises MissingGreenlet in an async session
+        run_id, node_key = task.run_id, task.node_key
         print(
             f"[{WORKER_ID}] Claimed task {task.node_key} ({task.job_type}) "
             f"[token={fencing_token}]"
@@ -205,10 +208,10 @@ async def process_task(task_id_str: str) -> None:
 
         except Exception as e:
             await db.rollback()
-            await db.execute(
+            failed_result = await db.execute(
                 update(Task)
                 .where(
-                    Task.id == task.id,
+                    Task.id == task_id,
                     Task.fencing_token == fencing_token,
                     Task.status == TaskStatus.RUNNING,
                 )
@@ -217,9 +220,23 @@ async def process_task(task_id_str: str) -> None:
                     error_message=str(e),
                     finished_at=datetime.now(timezone.utc),
                 )
+                .returning(Task.id)
             )
+            # Fail the run too, unless a stale worker lost the task in the meantime
+            if failed_result.scalar_one_or_none():
+                await db.execute(
+                    update(PipelineRun)
+                    .where(
+                        PipelineRun.id == run_id,
+                        PipelineRun.status == RunStatus.RUNNING,
+                    )
+                    .values(
+                        status=RunStatus.FAILED,
+                        finished_at=datetime.now(timezone.utc),
+                    )
+                )
             await db.commit()
-            print(f"[{WORKER_ID}] Failed task {task.node_key}: {e}")
+            print(f"[{WORKER_ID}] Failed task {node_key}: {e}")
 
 async def run_worker() -> None:
     await ensure_consumer_group()
